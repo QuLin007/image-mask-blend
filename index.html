@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>两图叠加可调节蒙版</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #f4f4f5; --card: #ffffff; --text: #18181b; --muted: #71717a;
+    --border: #e4e4e7; --accent: #2563eb; --accent-soft: #dbeafe;
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 16px 12px 40px; line-height: 1.5;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 20px; font-weight: 700; }
+  .sub { color: var(--muted); font-size: 13px; margin: 4px 0 16px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 14px; padding: 16px; margin-bottom: 12px;
+  }
+  .card h2 { font-size: 15px; margin-bottom: 10px; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+
+  /* 上传区 */
+  .up-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 520px) { .up-grid { grid-template-columns: 1fr; } }
+  .drop {
+    border: 2px dashed #cbd5e1; border-radius: 12px;
+    padding: 14px 10px; text-align: center; cursor: pointer;
+    background: #fafafa; min-height: 104px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    transition: border-color .15s, background .15s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .drop:hover, .drop.dragover { border-color: var(--accent); background: var(--accent-soft); }
+  .drop .tag {
+    display: inline-block; font-size: 12px; font-weight: 700;
+    background: #18181b; color: #fff; border-radius: 999px; padding: 2px 10px;
+  }
+  .drop .tag.b { background: var(--accent); }
+  .drop .name { font-size: 13px; font-weight: 600; word-break: break-all; }
+  .drop .meta { font-size: 12px; color: var(--muted); }
+  .drop .pick { font-size: 13px; color: var(--accent); }
+  .drop img { max-width: 100%; max-height: 110px; border-radius: 8px; display: block; }
+  .drop input[type=file] { display: none; }
+
+  /* 控制项 */
+  .ctl { margin-bottom: 14px; }
+  .ctl:last-child { margin-bottom: 0; }
+  .ctl-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; margin-bottom: 6px; }
+  .ctl-head .val { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 700; }
+  input[type=range] { width: 100%; height: 28px; accent-color: var(--accent); }
+  .seg { display: flex; gap: 8px; }
+  .seg button {
+    flex: 1; padding: 8px 0; border-radius: 9px; border: 1px solid var(--border);
+    background: #fff; font-size: 13px; cursor: pointer; color: var(--text);
+  }
+  .seg button.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+  .switch-row {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 14px; padding: 6px 0;
+  }
+  .switch-row + .switch-row { border-top: 1px solid #f4f4f5; }
+  .switch-row small { color: var(--muted); font-size: 12px; display: block; }
+  input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); flex-shrink: 0; }
+
+  /* 预览区 */
+  .preview-wrap {
+    position: relative; width: 100%; overflow: hidden;
+    border-radius: 12px; background:
+      repeating-conic-gradient(#d4d4d8 0% 25%, #fafafa 0% 50%) 0 0 / 20px 20px;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  .preview-wrap canvas { display: block; width: 100%; height: auto; }
+  .preview-wrap canvas.layer { position: absolute; inset: 0; width: 100%; height: auto; }
+  .preview-wrap canvas.hidden { display: none; }
+  .preview-wrap.empty-state { height: 220px; }
+  .preview-wrap.empty-state canvas { display: none; }
+  .preview-wrap .empty {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: var(--muted); font-size: 14px; pointer-events: none; text-align: center; padding: 20px;
+  }
+  .divider.hidden { display: none; }
+  .divider {
+    position: absolute; top: 0; bottom: 0; width: 2px; background: #fff;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.35); cursor: ew-resize; z-index: 5;
+    touch-action: none;
+  }
+  .divider::after {
+    content: "◂ ▸"; position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    background: #fff; color: #18181b; font-size: 11px; letter-spacing: 1px;
+    border-radius: 999px; padding: 7px 8px; box-shadow: 0 1px 6px rgba(0,0,0,.35);
+    white-space: nowrap;
+  }
+  .chip {
+    position: absolute; bottom: 8px; z-index: 4; font-size: 11px;
+    background: rgba(0,0,0,.55); color: #fff; border-radius: 999px; padding: 2px 9px;
+    pointer-events: none;
+  }
+  .chip.left { left: 8px; } .chip.right { right: 8px; }
+  .chip.hidden { display: none; }
+
+  /* 导出 */
+  .export-btn {
+    width: 100%; padding: 13px 0; border: none; border-radius: 12px;
+    background: var(--accent); color: #fff; font-size: 16px; font-weight: 700;
+    cursor: pointer; margin-bottom: 10px;
+  }
+  .export-btn:disabled { background: #a1a1aa; cursor: not-allowed; }
+  .export-btn:active { transform: scale(.99); }
+  .export-info { font-size: 13px; color: var(--muted); text-align: center; }
+  .export-info b { color: var(--text); }
+  .lossless {
+    margin-top: 10px; font-size: 12px; color: #15803d; background: #f0fdf4;
+    border: 1px solid #bbf7d0; border-radius: 9px; padding: 8px 10px; text-align: center;
+  }
+  .foot { text-align: center; color: var(--muted); font-size: 12px; margin-top: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>两图叠加可调节蒙版</h1>
+  <p class="sub">A 图是底图，B 图叠在上面，用渐变蒙版控制 B 图哪里出现、哪里消失。导出 PNG 无损、原分辨率。</p>
+
+  <div class="card">
+    <div class="up-grid">
+      <div class="drop" id="dropA" role="button" tabindex="0">
+        <span class="tag">A · 底图</span>
+        <img id="thumbA" class="hidden" alt="底图预览" style="display:none">
+        <span class="pick" id="pickA">点按选择 / 拖图片到这里</span>
+        <span class="name" id="nameA"></span>
+        <span class="meta" id="metaA"></span>
+        <input type="file" id="fileA" accept="image/*">
+      </div>
+      <div class="drop" id="dropB" role="button" tabindex="0">
+        <span class="tag b">B · 叠加图</span>
+        <img id="thumbB" class="hidden" alt="叠加图预览" style="display:none">
+        <span class="pick" id="pickB">点按选择 / 拖图片到这里</span>
+        <span class="name" id="nameB"></span>
+        <span class="meta" id="metaB"></span>
+        <input type="file" id="fileB" accept="image/*">
+      </div>
+    </div>
+    <p class="hint">画布尺寸 = A 图的原始像素尺寸。B 图尺寸不同时，按 cover 方式居中裁切铺满画布。只传 A 图时，预览和导出都只有 A 图。</p>
+  </div>
+
+  <div class="card" id="maskCard">
+    <h2>蒙版调节 <span style="color:var(--muted);font-weight:400;font-size:12px">（作用于 B 图）</span></h2>
+    <div class="ctl">
+      <div class="ctl-head"><label for="angle">渐变角度</label><span class="val" id="angleVal">90°</span></div>
+      <input type="range" id="angle" min="0" max="360" step="1" value="90">
+      <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted)"><span>0° 左→右</span><span>90° 上→下</span><span>180° 右→左</span><span>270° 下→上</span></div>
+    </div>
+    <div class="ctl">
+      <div class="ctl-head"><label for="pos">渐变位置</label><span class="val" id="posVal">50%</span></div>
+      <input type="range" id="pos" min="0" max="100" step="1" value="50">
+    </div>
+    <div class="ctl">
+      <div class="ctl-head"><label for="feather">羽化</label><span class="val" id="featherVal">60 px</span></div>
+      <input type="range" id="feather" min="0" max="200" step="1" value="60">
+    </div>
+    <div class="ctl">
+      <div class="ctl-head"><label for="opacity">B 图不透明度</label><span class="val" id="opacityVal">100%</span></div>
+      <input type="range" id="opacity" min="0" max="100" step="1" value="100">
+    </div>
+    <div class="switch-row">
+      <div>反向蒙版<small>勾选后，B 图出现与消失的两边互换</small></div>
+      <input type="checkbox" id="invert">
+    </div>
+    <div class="switch-row">
+      <div>显示蒙版<small>查看黑白蒙版本身（白 = 显示 B 图，黑 = 隐藏）</small></div>
+      <input type="checkbox" id="showMask">
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>预览 <span style="color:var(--muted);font-weight:400;font-size:12px">（拖动分隔线左右对比）</span></h2>
+    <div class="preview-wrap" id="previewWrap">
+      <canvas id="cvA"></canvas>
+      <canvas id="cvComp" class="layer"></canvas>
+      <canvas id="cvMask" class="layer hidden"></canvas>
+      <div class="empty" id="emptyTip">先上传 A 图<br>（再传 B 图叠加上去）</div>
+      <div class="divider hidden" id="divider" style="left:50%"></div>
+      <span class="chip left hidden" id="chipLeft">A · 底图</span>
+      <span class="chip right hidden" id="chipRight">合成</span>
+    </div>
+    <p class="hint">左半边是 A 图原样，右半边是叠加后的效果；分隔线可以左右拖。预览只是 CSS 缩放显示，画布数据始终是原分辨率。</p>
+  </div>
+
+  <div class="card">
+    <button class="export-btn" id="exportBtn" disabled>导出 PNG</button>
+    <p class="export-info" id="exportInfo">请先上传 A 图</p>
+    <p class="lossless">PNG 无损导出，原分辨率 · 全程不压缩、不转 JPEG</p>
+  </div>
+
+  <p class="foot">图片只在你的浏览器里处理，不上传到任何服务器。</p>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var state = {
+    imgA: null, imgB: null,
+    nameA: '', nameB: '',
+    angle: 90, position: 50, feather: 60, opacity: 100,
+    invert: false, showMask: false, split: 50
+  };
+
+  var cvA = document.getElementById('cvA');
+  var cvComp = document.getElementById('cvComp');
+  var cvMask = document.getElementById('cvMask');
+  var wrap = document.getElementById('previewWrap');
+  var divider = document.getElementById('divider');
+  var emptyTip = document.getElementById('emptyTip');
+  var chipLeft = document.getElementById('chipLeft');
+  var chipRight = document.getElementById('chipRight');
+  var exportBtn = document.getElementById('exportBtn');
+  var exportInfo = document.getElementById('exportInfo');
+  var bCanvas = document.createElement('canvas'); // 离屏：B 图 + 蒙版
+
+  // ---------- 渐变（沿角度方向，位置 = 过渡带中心，羽化 = 过渡带宽度 px） ----------
+  function gradientStops(ctx, w, h, kind) {
+    var rad = state.angle * Math.PI / 180;
+    var dx = Math.cos(rad), dy = Math.sin(rad);
+    var cx = w / 2, cy = h / 2;
+    var axisLen = Math.abs(w * dx) + Math.abs(h * dy);
+    var x0 = cx - dx * axisLen / 2, y0 = cy - dy * axisLen / 2;
+    var x1 = cx + dx * axisLen / 2, y1 = cy + dy * axisLen / 2;
+    var g = ctx.createLinearGradient(x0, y0, x1, y1);
+    var center = state.position / 100;
+    var half = (state.feather / 2) / axisLen;
+    var t0 = Math.max(0, center - half);
+    var t1 = Math.min(1, center + half);
+    if (t1 - t0 < 0.002) { t0 = Math.max(0, center - 0.001); t1 = Math.min(1, center + 0.001); }
+    // 方向：不过渡带之前 B 完全显示（alpha 1 / 白），之后完全隐藏（alpha 0 / 黑）
+    var hi, lo;
+    if (kind === 'alpha') { hi = 'rgba(0,0,0,1)'; lo = 'rgba(0,0,0,0)'; }
+    else { hi = '#ffffff'; lo = '#000000'; }
+    if (state.invert) { var tmp = hi; hi = lo; lo = tmp; }
+    if (t0 > 0) g.addColorStop(0, hi);
+    g.addColorStop(t0, hi);
+    g.addColorStop(t1, lo);
+    if (t1 < 1) g.addColorStop(1, lo);
+    return g;
+  }
+
+  // ---------- 渲染（全程在 A 图原始分辨率的画布上做，数据不缩放） ----------
+  function render() {
+    var A = state.imgA;
+    if (!A) {
+      [cvA, cvComp, cvMask].forEach(function (c) { c.width = 1; c.height = 1; });
+      wrap.classList.add('empty-state');
+      emptyTip.style.display = 'flex';
+      divider.classList.add('hidden');
+      chipLeft.classList.add('hidden'); chipRight.classList.add('hidden');
+      exportBtn.disabled = true;
+      exportInfo.textContent = '请先上传 A 图';
+      return;
+    }
+    var w = A.naturalWidth, h = A.naturalHeight;
+    [cvA, cvComp, cvMask].forEach(function (c) {
+      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    });
+    emptyTip.style.display = 'none';
+    wrap.classList.remove('empty-state');
+
+    // 底图层：只画 A
+    var ctxA = cvA.getContext('2d');
+    ctxA.clearRect(0, 0, w, h);
+    ctxA.drawImage(A, 0, 0);
+
+    // 合成层：A + 蒙版后的 B
+    var ctxC = cvComp.getContext('2d');
+    ctxC.clearRect(0, 0, w, h);
+    ctxC.drawImage(A, 0, 0);
+    var B = state.imgB;
+    if (B) {
+      bCanvas.width = w; bCanvas.height = h;
+      var bctx = bCanvas.getContext('2d');
+      bctx.clearRect(0, 0, w, h);
+      // B 图 cover 居中铺满
+      var bw = B.naturalWidth, bh = B.naturalHeight;
+      var s = Math.max(w / bw, h / bh);
+      var dw = bw * s, dh = bh * s;
+      bctx.globalAlpha = state.opacity / 100;
+      bctx.drawImage(B, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      bctx.globalAlpha = 1;
+      // 渐变蒙版：destination-in，用渐变 alpha 抠掉 B 图
+      bctx.globalCompositeOperation = 'destination-in';
+      bctx.fillStyle = gradientStops(bctx, w, h, 'alpha');
+      bctx.fillRect(0, 0, w, h);
+      bctx.globalCompositeOperation = 'source-over';
+      ctxC.drawImage(bCanvas, 0, 0);
+    }
+
+    // 蒙版预览层：黑白渐变本身
+    var ctxM = cvMask.getContext('2d');
+    ctxM.clearRect(0, 0, w, h);
+    ctxM.fillStyle = gradientStops(ctxM, w, h, 'bw');
+    ctxM.fillRect(0, 0, w, h);
+
+    // 分隔线与图层可见性
+    var hasB = !!B;
+    if (state.showMask) {
+      // 蒙版层是绝对定位的；底图层保持占位（visibility 隐藏）否则预览区会塌到 0 高
+      cvMask.classList.remove('hidden');
+      cvA.classList.remove('hidden'); cvA.style.visibility = 'hidden';
+      cvComp.classList.add('hidden');
+      divider.classList.add('hidden');
+      chipLeft.classList.add('hidden'); chipRight.classList.add('hidden');
+    } else {
+      cvMask.classList.add('hidden');
+      cvA.classList.remove('hidden'); cvA.style.visibility = 'visible';
+      cvComp.classList.remove('hidden');
+      if (hasB) {
+        divider.classList.remove('hidden');
+        chipLeft.classList.remove('hidden'); chipRight.classList.remove('hidden');
+      } else {
+        divider.classList.add('hidden');
+        chipLeft.classList.add('hidden'); chipRight.classList.add('hidden');
+      }
+    }
+    applySplit();
+    exportBtn.disabled = false;
+    exportInfo.innerHTML = '导出尺寸：<b>' + w + ' × ' + h + '</b>（PNG 无损导出，原分辨率）';
+  }
+
+  function applySplit() {
+    divider.style.left = state.split + '%';
+    cvComp.style.clipPath = 'inset(0 0 0 ' + state.split + '%)';
+    cvComp.style.webkitClipPath = 'inset(0 0 0 ' + state.split + '%)';
+  }
+
+  // ---------- 上传 ----------
+  function loadFile(file, which) {
+    if (!file || !file.type || file.type.indexOf('image/') !== 0) return;
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      if (which === 'A') {
+        state.imgA = img; state.nameA = file.name;
+        document.getElementById('nameA').textContent = file.name;
+        document.getElementById('metaA').textContent = img.naturalWidth + ' × ' + img.naturalHeight + ' px';
+        document.getElementById('pickA').style.display = 'none';
+        var t = document.getElementById('thumbA');
+        t.src = url; t.style.display = 'block';
+      } else {
+        state.imgB = img; state.nameB = file.name;
+        document.getElementById('nameB').textContent = file.name;
+        document.getElementById('metaB').textContent = img.naturalWidth + ' × ' + img.naturalHeight + ' px';
+        document.getElementById('pickB').style.display = 'none';
+        var t2 = document.getElementById('thumbB');
+        t2.src = url; t2.style.display = 'block';
+      }
+      render();
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); alert('这张图读不出来，换一张试试'); };
+    img.src = url;
+  }
+
+  function bindDrop(dropId, inputId, which) {
+    var drop = document.getElementById(dropId);
+    var input = document.getElementById(inputId);
+    drop.addEventListener('click', function () { input.click(); });
+    drop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+    input.addEventListener('change', function () { loadFile(input.files[0], which); input.value = ''; });
+    ['dragenter', 'dragover'].forEach(function (ev) {
+      drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('dragover'); });
+    });
+    ['dragleave', 'drop'].forEach(function (ev) {
+      drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('dragover'); });
+    });
+    drop.addEventListener('drop', function (e) {
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      loadFile(f, which);
+    });
+  }
+  bindDrop('dropA', 'fileA', 'A');
+  bindDrop('dropB', 'fileB', 'B');
+
+  // ---------- 控制项 ----------
+  function bindRange(id, valId, fmt, apply) {
+    var el = document.getElementById(id);
+    var val = document.getElementById(valId);
+    el.addEventListener('input', function () {
+      val.textContent = fmt(+el.value);
+      apply(+el.value);
+      render();
+    });
+  }
+  bindRange('angle', 'angleVal', function (v) { return v + '°'; }, function (v) { state.angle = v; });
+  bindRange('pos', 'posVal', function (v) { return v + '%'; }, function (v) { state.position = v; });
+  bindRange('feather', 'featherVal', function (v) { return v + ' px'; }, function (v) { state.feather = v; });
+  bindRange('opacity', 'opacityVal', function (v) { return v + '%'; }, function (v) { state.opacity = v; });
+  document.getElementById('invert').addEventListener('change', function (e) { state.invert = e.target.checked; render(); });
+  document.getElementById('showMask').addEventListener('change', function (e) { state.showMask = e.target.checked; render(); });
+
+  // ---------- 分隔线拖动 ----------
+  var dragging = false;
+  function setSplitFromEvent(e) {
+    var r = wrap.getBoundingClientRect();
+    var x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+    state.split = Math.max(2, Math.min(98, x / r.width * 100));
+    applySplit();
+  }
+  divider.addEventListener('pointerdown', function (e) {
+    dragging = true; divider.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  divider.addEventListener('pointermove', function (e) { if (dragging) setSplitFromEvent(e); });
+  divider.addEventListener('pointerup', function () { dragging = false; });
+  divider.addEventListener('pointercancel', function () { dragging = false; });
+  wrap.addEventListener('pointerdown', function (e) {
+    if (e.target === divider || divider.contains(e.target)) return;
+    if (!state.imgB || state.showMask) return;
+    setSplitFromEvent(e);
+  });
+
+  // ---------- 导出：PNG 无损，原分辨率 ----------
+  exportBtn.addEventListener('click', function () {
+    if (!state.imgA) return;
+    cvComp.toBlob(function (blob) {
+      if (!blob) { alert('导出失败，再试一次'); return; }
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'mask-blend-' + cvComp.width + 'x' + cvComp.height + '.png';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+    }, 'image/png');
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
