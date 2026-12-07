@@ -74,7 +74,10 @@
     border-radius: 12px; background:
       repeating-conic-gradient(#d4d4d8 0% 25%, #fafafa 0% 50%) 0 0 / 20px 20px;
     touch-action: none; user-select: none; -webkit-user-select: none;
+    max-height: 72vh;
   }
+  .preview-wrap.zoomed { overflow: auto; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; }
+  .preview-stage { position: relative; width: 100%; }
   .preview-wrap canvas { display: block; width: 100%; height: auto; }
   .preview-wrap canvas.layer { position: absolute; inset: 0; width: 100%; height: auto; }
   .preview-wrap canvas.hidden { display: none; }
@@ -104,6 +107,16 @@
   }
   .chip.left { left: 8px; } .chip.right { right: 8px; }
   .chip.hidden { display: none; }
+
+  /* 放大 */
+  .zoom-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .zoom-row button {
+    padding: 7px 12px; border-radius: 9px; border: 1px solid var(--border);
+    background: #fff; font-size: 13px; cursor: pointer; color: var(--text); flex-shrink: 0;
+  }
+  .zoom-row button.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+  .zoom-row input[type=range] { flex: 1; min-width: 0; }
+  .zoom-val { font-size: 13px; font-weight: 700; color: var(--accent); min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 
   /* 导出 */
   .export-btn {
@@ -180,16 +193,26 @@
 
   <div class="card">
     <h2>预览 <span style="color:var(--muted);font-weight:400;font-size:12px">（拖动分隔线左右对比）</span></h2>
-    <div class="preview-wrap" id="previewWrap">
-      <canvas id="cvA"></canvas>
-      <canvas id="cvComp" class="layer"></canvas>
-      <canvas id="cvMask" class="layer hidden"></canvas>
-      <div class="empty" id="emptyTip">先上传 A 图<br>（再传 B 图叠加上去）</div>
-      <div class="divider hidden" id="divider" style="left:50%"></div>
-      <span class="chip left hidden" id="chipLeft">A · 底图</span>
-      <span class="chip right hidden" id="chipRight">合成</span>
+    <div class="zoom-row">
+      <button id="zoomOut" type="button">−</button>
+      <input type="range" id="zoomRange" min="25" max="400" step="25" value="100" aria-label="放大倍数">
+      <button id="zoomIn" type="button">＋</button>
+      <span class="zoom-val" id="zoomVal">100%</span>
+      <button id="zoom100" type="button">1:1</button>
+      <button id="zoomFit" type="button" class="on">适应</button>
     </div>
-    <p class="hint">左半边是 A 图原样，右半边是叠加后的效果；分隔线可以左右拖。预览只是 CSS 缩放显示，画布数据始终是原分辨率。</p>
+    <div class="preview-wrap" id="previewWrap">
+      <div class="preview-stage" id="previewStage">
+        <canvas id="cvA"></canvas>
+        <canvas id="cvComp" class="layer"></canvas>
+        <canvas id="cvMask" class="layer hidden"></canvas>
+        <div class="divider hidden" id="divider" style="left:50%"></div>
+        <span class="chip left hidden" id="chipLeft">A · 底图</span>
+        <span class="chip right hidden" id="chipRight">合成</span>
+      </div>
+      <div class="empty" id="emptyTip">先上传 A 图<br>（再传 B 图叠加上去）</div>
+    </div>
+    <p class="hint">左半边是 A 图原样，右半边是叠加后的效果；分隔线可以左右拖。放大后拖动图片可以平移看细节。预览只是 CSS 缩放显示，画布数据始终是原分辨率，导出不受影响、不压缩。</p>
   </div>
 
   <div class="card">
@@ -208,7 +231,7 @@
     imgA: null, imgB: null,
     nameA: '', nameB: '',
     angle: 90, position: 50, feather: 60, opacity: 100,
-    invert: false, showMask: false, split: 50
+    invert: false, showMask: false, split: 50, zoom: 100
   };
 
   var cvA = document.getElementById('cvA');
@@ -221,6 +244,13 @@
   var chipRight = document.getElementById('chipRight');
   var exportBtn = document.getElementById('exportBtn');
   var exportInfo = document.getElementById('exportInfo');
+  var stage = document.getElementById('previewStage');
+  var zoomRange = document.getElementById('zoomRange');
+  var zoomVal = document.getElementById('zoomVal');
+  var zoomOutBtn = document.getElementById('zoomOut');
+  var zoomInBtn = document.getElementById('zoomIn');
+  var zoom100Btn = document.getElementById('zoom100');
+  var zoomFitBtn = document.getElementById('zoomFit');
   var bCanvas = document.createElement('canvas'); // 离屏：B 图 + 蒙版
 
   // ---------- 渐变（沿角度方向，位置 = 过渡带中心，羽化 = 过渡带宽度 px） ----------
@@ -326,6 +356,7 @@
       }
     }
     applySplit();
+    applyZoom();
     exportBtn.disabled = false;
     exportInfo.innerHTML = '导出尺寸：<b>' + w + ' × ' + h + '</b>（PNG 无损导出，原分辨率）';
   }
@@ -335,6 +366,46 @@
     cvComp.style.clipPath = 'inset(0 0 0 ' + state.split + '%)';
     cvComp.style.webkitClipPath = 'inset(0 0 0 ' + state.split + '%)';
   }
+
+  // ---------- 放大 / 平移（只改显示尺寸，不动画布数据，不压缩） ----------
+  var ZOOM_STEPS = [25, 50, 75, 100, 150, 200, 300, 400];
+  function applyZoom() {
+    var fw = wrap.clientWidth || 1;
+    var z = state.zoom / 100;
+    if (state.zoom <= 100) {
+      stage.style.width = state.zoom === 100 ? '100%' : Math.round(fw * z) + 'px';
+      stage.style.margin = state.zoom < 100 ? '0 auto' : '0';
+      wrap.classList.remove('zoomed');
+    } else {
+      stage.style.width = Math.round(fw * z) + 'px';
+      stage.style.margin = '0';
+      wrap.classList.add('zoomed');
+    }
+    zoomRange.value = state.zoom;
+    zoomVal.textContent = state.zoom + '%';
+    zoomFitBtn.classList.toggle('on', state.zoom === 100);
+  }
+  function setZoom(v) {
+    state.zoom = Math.max(25, Math.min(400, Math.round(v)));
+    applyZoom();
+  }
+  function stepZoom(dir) {
+    var cur = state.zoom, next = dir > 0 ? 400 : 25;
+    for (var i = 0; i < ZOOM_STEPS.length; i++) {
+      if (dir > 0 && ZOOM_STEPS[i] > cur) { next = ZOOM_STEPS[i]; break; }
+      if (dir < 0 && ZOOM_STEPS[i] < cur) next = ZOOM_STEPS[i];
+    }
+    setZoom(next);
+  }
+  zoomRange.addEventListener('input', function () { setZoom(+zoomRange.value); });
+  zoomOutBtn.addEventListener('click', function () { stepZoom(-1); });
+  zoomInBtn.addEventListener('click', function () { stepZoom(1); });
+  zoom100Btn.addEventListener('click', function () {
+    if (!state.imgA) return;
+    setZoom(state.imgA.naturalWidth / (wrap.clientWidth || 1) * 100);
+  });
+  zoomFitBtn.addEventListener('click', function () { setZoom(100); });
+  window.addEventListener('resize', applyZoom);
 
   // ---------- 上传 ----------
   function loadFile(file, which) {
@@ -417,6 +488,7 @@
   wrap.addEventListener('pointerdown', function (e) {
     if (e.target === divider || divider.contains(e.target)) return;
     if (!state.imgB || state.showMask) return;
+    if (state.zoom > 100) return; // 放大后拖动是平移，不跳分隔线
     setSplitFromEvent(e);
   });
 
